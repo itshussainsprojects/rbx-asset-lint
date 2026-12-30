@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -19,7 +20,8 @@ _UV = _DOCS + "texture-specifications#uv-mapping"
 MAX_INFLUENCES = 4
 MAX_TEXTURE_SIZE = 4096
 _UV_TOLERANCE = 1e-4
-_FLAT = 1e-6  # thickness under this share of the largest side is zero thickness
+_FLAT = 1e-6  # position welding tolerance for open-edge checks
+_PLANE_EPSILON = 32 * math.ulp(1.0)  # relative allowance for floating-point arithmetic
 _SINGLE_CHANNEL = re.compile(r"(?:^|[_\-. ])(?:roughness|rgh|metalness|metallic|mtl)$", re.IGNORECASE)
 _NORMAL_MAP = re.compile(r"(?:^|[_\-. ])(?:normal(?:[_\-. ]?map)?|nrm)$", re.IGNORECASE)
 
@@ -73,8 +75,42 @@ def _extents(mesh: Mesh) -> List[float]:
 
 
 def _is_flat(mesh: Mesh) -> bool:
+    if not mesh.faces:
+        return False
     extents = _extents(mesh)
-    return bool(mesh.faces) and min(extents) <= max(extents) * _FLAT
+    scale = max(extents)
+    if scale == 0:
+        return True
+
+    # Test the affine dimension rather than the axis-aligned bounding box.
+    # Scale first to avoid squaring the original coordinate magnitudes.
+    ox, oy, oz = mesh.positions[0]
+    if math.isinf(scale):
+        # Finite double-precision coordinates can have an overflowing extent.
+        # Subtract after scaling in this case.
+        scale = max(abs(c) for position in mesh.positions for c in position)
+        if not math.isfinite(scale):
+            return min(extents) <= max(extents) * _FLAT
+        offsets = [(x / scale - ox / scale, y / scale - oy / scale, z / scale - oz / scale)
+                   for x, y, z in mesh.positions]
+    else:
+        offsets = [((x - ox) / scale, (y - oy) / scale, (z - oz) / scale)
+                   for x, y, z in mesh.positions]
+    ax, ay, az = max(offsets, key=lambda p: math.hypot(*p))
+    length = math.hypot(ax, ay, az)
+    ax, ay, az = ax / length, ay / length, az / length
+
+    # Choose the point furthest from that axis to make the normal stable.
+    nx, ny, nz = max(((ay * z - az * y, az * x - ax * z, ax * y - ay * x)
+                      for x, y, z in offsets), key=lambda p: math.hypot(*p))
+    length = math.hypot(nx, ny, nz)
+    if length <= _PLANE_EPSILON:
+        return True  # coincident or collinear vertices have no volume
+    nx, ny, nz = nx / length, ny / length, nz / length
+
+    # A thin but genuinely three-dimensional mesh is not a flat sheet.
+    return all(abs(math.fsum((nx * x, ny * y, nz * z))) <= _PLANE_EPSILON
+               for x, y, z in offsets)
 
 
 @_rule("RBX101", "too-many-triangles", "warning", "Studio renders at most 20,000 triangles per mesh.", _GEOMETRY)
