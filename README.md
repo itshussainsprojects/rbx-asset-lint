@@ -111,7 +111,8 @@ An unknown key or rule is an error, so a typo never disables a check.
 ## Limits
 
 - ASCII FBX, `.gltf`, `.obj` and compressed glTF (Draco, meshopt) are not supported.
-- RBX107 only finds meshes that are flat along the X, Y or Z axis.
+- RBX107 detects coplanar vertices at any orientation, with a small relative floating-point tolerance. It does not measure
+  the enclosed volume of a non-coplanar mesh.
 - Avatar bodies and layered clothing have more requirements than this tool checks. Use Roblox's own validation for
   them.
 - A clean report does not guarantee that Roblox accepts the asset. Moderation and account limits are separate.
